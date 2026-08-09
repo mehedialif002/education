@@ -8,7 +8,7 @@ frappe.listview_settings['Student Attendance'] = {
     const colors = {
       Present: 'green',
       Absent: 'red',
-      'Half Day': 'orange',
+      Leave: 'orange',
     }
     return [__(doc.status), colors[doc.status] || 'gray', 'status,=,' + doc.status]
   },
