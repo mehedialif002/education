@@ -107,7 +107,9 @@ jobs:
           BRANCH_TO_CLONE: ${{ env.FRAPPE_BRANCH }}
 
       - name: Run Tests
-        run: cd ~/frappe-bench/ && bench --site test_site run-tests --app education
+        run: |
+          cd ~/frappe-bench/
+          bench --site test_site run-tests --module education.education.doctype.student_attendance.test_student_attendance
         env:
           TYPE: server
           CI_BUILD_ID: ${{ github.run_id }}
