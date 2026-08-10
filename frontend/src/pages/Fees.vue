@@ -1,55 +1,63 @@
 <template>
-  <div v-if="tableData.rows.length > 0" class="px-5 py-4">
-    <ListView
-      :columns="tableData.columns"
-      :rows="tableData.rows"
-      :options="{
-        selectable: false,
-        showTooltip: false,
-        onRowClick: () => {},
-      }"
-      row-key="id"
-      v-if="tableData.rows.length > 0"
-    >
-      <ListHeader>
-        <ListHeaderItem
-          v-for="column in tableData.columns"
-          :key="column.key"
-          :item="column"
-        />
-      </ListHeader>
-      <ListRow
-        v-for="row in tableData.rows"
-        :key="row.id"
-        :row="row"
-        v-slot="{ column, item }"
-      >
-        <ListRowItem :item="item" :align="column.align">
-          <Badge
-            v-if="column.key === 'status'"
-            variant="subtle"
-            :theme="badgeColor(row.status) || 'gray'"
-            size="md"
-            :label="item"
-          />
-          <Button
-            v-if="column.key === 'cta' && row.status === 'Paid'"
-            @click="openInvoicePDF(row)"
-            class="hover:bg-gray-900 hover:text-white"
-            icon-left="download"
-            label="Download Invoice"
-          />
+  <div v-if="rows.length" class="flex w-full max-w-2xl flex-col gap-3 px-4 py-4">
+    <HeroStat
+      theme="violet"
+      icon="clock"
+      label="Total outstanding"
+      :value="currencySymbol + formatAmount(totalOutstanding)"
+      :meta="outstandingMeta"
+    />
 
-          <Button
-            v-if="column.key === 'cta' && row.status !== 'Paid'"
-            @click="openModal(row)"
-            class="hover:bg-gray-900 hover:text-white flex flex-column items-center justify-center"
-            icon-left="credit-card"
-            label="Pay Now"
-          />
-        </ListRowItem>
-      </ListRow>
-    </ListView>
+    <div class="flex items-center justify-between">
+      <h3 class="text-sm font-bold text-gray-900">Fee history</h3>
+      <span class="text-xs font-semibold text-gray-400">
+        {{ rows.length }} invoices
+      </span>
+    </div>
+
+    <div
+      class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm"
+    >
+      <div
+        v-for="row in rows"
+        :key="row.id"
+        class="flex items-center gap-3 border-b border-gray-100 px-3 py-3 last:border-b-0"
+      >
+        <span class="w-6 flex-none text-center text-xs font-bold text-gray-400">
+          {{ monthNumber(row) }}
+        </span>
+
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-sm font-semibold text-gray-900">
+            {{ row.program }}
+          </p>
+          <p class="mt-0.5 text-xs text-gray-400">
+            {{ currencySymbol }}{{ formatAmount(toAmount(row.amount)) }} · due
+            {{ formatDate(row.due_date) }}
+          </p>
+        </div>
+
+        <StatusChip :label="row.status" :theme="chipTheme(row.status)" />
+
+        <button
+          v-if="row.status === 'Paid'"
+          class="flex-none rounded-lg p-2 text-gray-500 hover:bg-gray-100"
+          title="Download invoice"
+          @click="openInvoicePDF(row)"
+        >
+          <FeatherIcon name="download" class="h-4 w-4" />
+        </button>
+
+        <button
+          v-else
+          class="flex-none rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-md shadow-indigo-600/30"
+          @click="openModal(row)"
+        >
+          Pay
+        </button>
+      </div>
+    </div>
+
     <FeesPaymentDialog
       v-if="currentRow"
       :row="currentRow"
@@ -65,130 +73,127 @@
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue'
-import {
-  ListView,
-  ListHeader,
-  ListHeaderItem,
-  ListRow,
-  ListRowItem,
-  Badge,
-  createResource,
-} from 'frappe-ui'
+import { computed, ref, watch } from 'vue'
+import { createResource, FeatherIcon } from 'frappe-ui'
+import dayjs from 'dayjs'
 import FeesPaymentDialog from '@/components/FeesPaymentDialog.vue'
+import HeroStat from '@/components/HeroStat.vue'
+import StatusChip from '@/components/StatusChip.vue'
+import MissingData from '@/components/MissingData.vue'
 import { studentStore } from '@/stores/student'
 import { storeToRefs } from 'pinia'
-import MissingData from '@/components/MissingData.vue'
 import { createToast } from '@/utils'
 
 const { studentInfo } = storeToRefs(studentStore())
 
+const rows = ref([])
+const currentRow = ref(null)
+const showPaymentDialog = ref(false)
+
+let printFormat = 'Standard'
+
 const feesResource = createResource({
   url: 'education.education.api.get_student_invoices',
   makeParams() {
-    return {
-      student: studentInfo.value?.name,
-    }
+    return { student: studentInfo.value?.name }
   },
   onSuccess: (response) => {
     printFormat = response?.print_format
-    let invoices = response?.invoices
-    invoices = invoices.sort((a, b) => {
-      const statusOrder = { Overdue: 0, Unpaid: 1, Paid: 2 }
+    const statusOrder = { Overdue: 0, Unpaid: 1, 'Partly Paid': 2, Paid: 3 }
 
-      const statusA = statusOrder[a.status]
-      const statusB = statusOrder[b.status]
-
-      if (statusA !== statusB) {
-        return statusA - statusB
-      }
-    })
-    tableData.rows = invoices
+    rows.value = (response?.invoices || [])
+      .slice()
+      .sort((a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9))
   },
 })
 
 watch(
   () => studentInfo.value?.name,
   (student) => {
-    if (student) {
-      feesResource.reload()
-    } else {
-      tableData.rows = []
-    }
+    if (student) feesResource.reload()
+    else rows.value = []
   },
   { immediate: true }
 )
 
-const tableData = reactive({
-  rows: [],
-  columns: [
-    {
-      label: 'Program',
-      key: 'program',
-      width: 1,
-    },
-    {
-      label: 'Status',
-      key: 'status',
-      width: 1,
-    },
-    {
-      label: 'Payment Date',
-      key: 'payment_date',
-      width: 1,
-    },
-    {
-      label: 'Due Date',
-      key: 'due_date',
-      width: 1,
-    },
-    {
-      label: 'Amount',
-      key: 'amount',
-      width: 1,
-    },
-    {
-      label: 'Invoice',
-      key: 'cta',
-      width: 1,
-    },
-  ],
+/* ---------- amount helpers ---------- */
+// The API may return amounts as numbers or as pre-formatted strings,
+// so normalise before doing any arithmetic.
+function toAmount(value) {
+  if (typeof value === 'number') return value
+  const parsed = parseFloat(String(value ?? '').replace(/[^0-9.-]/g, ''))
+  return Number.isNaN(parsed) ? 0 : parsed
+}
+
+function formatAmount(value) {
+  return Number(value).toLocaleString(undefined, { maximumFractionDigits: 0 })
+}
+
+const currencySymbol = computed(() => {
+  const raw = String(rows.value[0]?.amount ?? '')
+  const match = raw.match(/^[^\d\s.-]+/)
+  return match ? match[0] + ' ' : ''
 })
 
-const currentRow = ref(null)
-const showPaymentDialog = ref(false)
+const unpaidRows = computed(() =>
+  rows.value.filter((row) => row.status !== 'Paid')
+)
 
-let printFormat = 'Standard'
-const openInvoicePDF = (row) => {
-  let url = `/api/method/frappe.utils.print_format.download_pdf?
-		doctype=${encodeURIComponent('Sales Invoice')}
-		&name=${encodeURIComponent(row.invoice)}
-		&format=${encodeURIComponent(printFormat)}
-	`
+const totalOutstanding = computed(() =>
+  unpaidRows.value.reduce((sum, row) => sum + toAmount(row.amount), 0)
+)
+
+const outstandingMeta = computed(() => {
+  const overdue = rows.value.filter((row) => row.status === 'Overdue').length
+  const pending = unpaidRows.value.length
+
+  if (!pending) return 'All dues cleared'
+  return overdue
+    ? `${pending} pending · ${overdue} overdue`
+    : `${pending} pending`
+})
+
+/* ---------- display helpers ---------- */
+function formatDate(value) {
+  return value ? dayjs(value).format('D MMM YYYY') : '—'
+}
+
+function monthNumber(row) {
+  return row.due_date ? dayjs(row.due_date).format('MM') : '··'
+}
+
+function chipTheme(status) {
+  return (
+    {
+      Paid: 'emerald',
+      Unpaid: 'amber',
+      Overdue: 'rose',
+      'Partly Paid': 'amber',
+    }[status] || 'slate'
+  )
+}
+
+/* ---------- actions ---------- */
+function openInvoicePDF(row) {
+  const url =
+    `/api/method/frappe.utils.print_format.download_pdf` +
+    `?doctype=${encodeURIComponent('Sales Invoice')}` +
+    `&name=${encodeURIComponent(row.invoice)}` +
+    `&format=${encodeURIComponent(printFormat)}`
   window.open(url, '_blank')
 }
 
-const openModal = (row) => {
+function openModal(row) {
   currentRow.value = row
   showPaymentDialog.value = true
 }
 
-const success = () => {
+function success() {
   feesResource.reload()
   createToast({
     title: 'Payment successful',
     icon: 'check',
     iconClasses: 'text-green-600',
   })
-}
-
-const badgeColor = (status) => {
-  const badgeColorMap = {
-    Paid: 'green',
-    Unpaid: 'red',
-    Overdue: 'red',
-    'Partly Paid': 'orange',
-  }
-  return badgeColorMap[status]
 }
 </script>
