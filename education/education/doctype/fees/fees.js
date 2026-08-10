@@ -58,6 +58,8 @@ frappe.ui.form.on('Fees', {
   },
 
   refresh: function (frm) {
+    show_fee_headline(frm)
+    add_fee_summary_button(frm)
     if (frm.doc.docstatus == 0 && frm.doc.set_posting_time) {
       frm.set_df_property('posting_date', 'read_only', 0)
       frm.set_df_property('posting_time', 'read_only', 0)
@@ -217,3 +219,77 @@ frappe.ui.form.on('Fee Component', {
     frm.trigger('calculate_total_amount')
   },
 })
+function show_fee_headline(frm) {
+  if (frm.doc.docstatus !== 1) return
+
+  const outstanding = flt(frm.doc.outstanding_amount)
+  const amount = format_currency(outstanding, frm.doc.currency)
+
+  if (outstanding <= 0) {
+    frm.dashboard.set_headline_alert(__('Fully paid'), 'green')
+    return
+  }
+
+  const due = frm.doc.due_date
+  const is_overdue = due && due < frappe.datetime.get_today()
+
+  frm.dashboard.set_headline_alert(
+    is_overdue
+      ? __('Overdue since {0} &mdash; {1} outstanding', [
+          frappe.datetime.str_to_user(due),
+          amount,
+        ])
+      : __('Due on {0} &mdash; {1} outstanding', [
+          frappe.datetime.str_to_user(due),
+          amount,
+        ]),
+    is_overdue ? 'red' : 'orange'
+  )
+}
+
+function add_fee_summary_button(frm) {
+  if (!frm.doc.student) return
+
+  frm.add_custom_button(
+    __('Fee Summary'),
+    function () {
+      frappe.call({
+        method: 'education.education.doctype.fees.fees.get_student_fee_summary',
+        args: { student: frm.doc.student },
+        freeze: true,
+        freeze_message: __('Fetching fee summary...'),
+        callback: function (r) {
+          if (!r.message) return
+          render_fee_summary(frm, r.message)
+        },
+      })
+    },
+    __('View')
+  )
+}
+
+function render_fee_summary(frm, summary) {
+  const currency = frm.doc.currency
+  const rows = [
+    [__('Submitted Fees'), summary.fee_count],
+    [__('Total Billed'), format_currency(summary.total_billed, currency)],
+    [
+      __('Total Outstanding'),
+      format_currency(summary.total_outstanding, currency),
+    ],
+    [__('Overdue Fees'), summary.overdue_count],
+  ]
+
+  const body = rows
+    .map(function (row) {
+      return (
+        '<tr><td>' + row[0] + '</td><td class="text-right">' + row[1] + '</td></tr>'
+      )
+    })
+    .join('')
+
+  frappe.msgprint({
+    title: __('Fee Summary for {0}', [frm.doc.student_name || frm.doc.student]),
+    message: '<table class="table table-bordered"><tbody>' + body + '</tbody></table>',
+  })
+}

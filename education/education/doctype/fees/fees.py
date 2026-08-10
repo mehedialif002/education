@@ -10,7 +10,7 @@ from erpnext.accounts.doctype.payment_request.payment_request import (
 from erpnext.accounts.general_ledger import make_reverse_gl_entries
 from erpnext.controllers.accounts_controller import AccountsController
 from frappe import _
-from frappe.utils import money_in_words
+from frappe.utils import flt, getdate, money_in_words, nowdate
 from frappe.utils.csvutils import getlink
 
 
@@ -183,3 +183,47 @@ def get_list_context(context=None):
 		"get_list": get_fee_list,
 		"row_template": "templates/includes/fee/fee_row.html",
 	}
+def summarise_fee_rows(rows, as_on=None):
+	"""Aggregate submitted fee rows into a summary.
+
+	Kept free of database access so the arithmetic can be tested
+	directly, without building Company/Fee Structure fixtures.
+	"""
+	as_on = getdate(as_on or nowdate())
+
+	summary = {
+		"fee_count": 0,
+		"total_billed": 0.0,
+		"total_outstanding": 0.0,
+		"overdue_count": 0,
+	}
+
+	for row in rows:
+		summary["fee_count"] += 1
+		summary["total_billed"] += flt(row.get("grand_total"))
+
+		outstanding = flt(row.get("outstanding_amount"))
+		summary["total_outstanding"] += outstanding
+
+		due_date = row.get("due_date")
+		if outstanding > 0 and due_date and getdate(due_date) < as_on:
+			summary["overdue_count"] += 1
+
+	return summary
+
+
+@frappe.whitelist()
+def get_student_fee_summary(student):
+	"""Fee totals for a student, used by the Fees form summary dialog."""
+	if not student:
+		frappe.throw(_("Student is required"))
+
+	frappe.has_permission("Fees", throw=True)
+
+	rows = frappe.get_all(
+		"Fees",
+		filters={"student": student, "docstatus": 1},
+		fields=["grand_total", "outstanding_amount", "due_date"],
+	)
+
+	return summarise_fee_rows(rows)

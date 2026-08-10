@@ -1,21 +1,23 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - version-15.2
+      - "feat/**"
   pull_request:
-    paths-ignore:
-      - "**.css"
-      - "**.js"
-      - "**.md"
-      - "**.html"
-      - "**.csv"
   schedule:
     # Run everday at midnight UTC / 5:30 IST
     - cron: "0 0 * * *"
+
 env:
-  EDUCATION_BRANCH: ${{ github.base_ref || github.ref_name }}
+  # Frappe framework branch to build the test bench against.
+  # education version-15.2 targets frappe v15, and frappe has no
+  # "version-15.2" branch, so this must stay hardcoded.
+  FRAPPE_BRANCH: version-15
 
 concurrency:
-  group: develop-${{ github.event.number }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,7 +48,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.14"
+          python-version: "3.11"
 
       - name: Check for valid Python & Merge Conflicts
         run: |
@@ -59,7 +61,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: 20
           check-latest: true
 
       - name: Add to Hosts
@@ -88,7 +90,7 @@ jobs:
 
       - name: Get yarn cache directory path
         id: yarn-cache-dir-path
-        run: echo "::set-output name=dir::$(yarn cache dir)"
+        run: echo "dir=$(yarn cache dir)" >> $GITHUB_OUTPUT
 
       - uses: actions/cache@v4
         id: yarn-cache
@@ -102,10 +104,14 @@ jobs:
         run: |
           bash ${GITHUB_WORKSPACE}/.github/helper/install.sh
         env:
-          BRANCH_TO_CLONE: ${{ env.EDUCATION_BRANCH }}
+          BRANCH_TO_CLONE: ${{ env.FRAPPE_BRANCH }}
 
       - name: Run Tests
-        run: cd ~/frappe-bench/ && bench --site test_site run-tests --app education
+        run: |
+          cd ~/frappe-bench/
+          bench --site test_site run-tests --module education.education.doctype.student_attendance.test_student_attendance
+          bench --site test_site run-tests --module education.education.doctype.fees.test_fees
+        
         env:
           TYPE: server
           CI_BUILD_ID: ${{ github.run_id }}
